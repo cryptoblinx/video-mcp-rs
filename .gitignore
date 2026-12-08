@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+.env
+.env.*
+Cargo.lock.bak
+demo/_font_test.mp4
+demo/*.concat.txt

@@ -1,0 +1,29 @@
+[package]
+name = "video-mcp-rs"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Read-capped MCP tools for local ffmpeg probe/cut/concat/title cards (Agent Raft video plank)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/cryptoblinx/video-mcp-rs"
+readme = "README.md"
+keywords = ["mcp", "ffmpeg", "video", "agent"]
+categories = ["command-line-utilities", "multimedia"]
+
+[[bin]]
+name = "video-mcp-rs"
+path = "src/main.rs"
+
+[dependencies]
+rmcp = { version = "3.12", features = ["server", "macros", "transport-io"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+schemars = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[profile.release]
+strip = true
+lto = "thin"
