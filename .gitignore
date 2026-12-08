@@ -6,3 +6,9 @@ Cargo.lock.bak
 demo/_font_test.mp4
 demo/*.concat.txt
 demo/motion/frames/
+node_modules/
+package-lock.json
+pw-frames-*/
+frames*/
+frames-*/
+demo/ste100-matrix/node_modules/

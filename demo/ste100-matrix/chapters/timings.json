@@ -1,0 +1,44 @@
+[
+  {
+    "id": "1a-desk-without",
+    "mode": "without",
+    "render_ms": 24300,
+    "finish_ms": 476
+  },
+  {
+    "id": "1b-desk-with",
+    "mode": "with",
+    "render_ms": 70753,
+    "finish_ms": 119
+  },
+  {
+    "id": "2a-jar-without",
+    "mode": "without",
+    "render_ms": 21332,
+    "finish_ms": 615
+  },
+  {
+    "id": "2b-jar-with",
+    "mode": "with",
+    "render_ms": 15822,
+    "finish_ms": 110
+  },
+  {
+    "id": "3a-path-without",
+    "mode": "without",
+    "render_ms": 32231,
+    "finish_ms": 406
+  },
+  {
+    "id": "3b-path-with",
+    "mode": "with",
+    "render_ms": 36356,
+    "finish_ms": 157
+  },
+  {
+    "id": "4-scorecard",
+    "mode": "with",
+    "render_ms": 17652,
+    "finish_ms": 88
+  }
+]

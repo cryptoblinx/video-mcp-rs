@@ -1,0 +1,10 @@
+{
+  "path": "sample.mp4",
+  "duration_secs": 3,
+  "width": 1280,
+  "height": 720,
+  "video_codec": "h264",
+  "size_bytes": 5608,
+  "result_chars": 173,
+  "note": "compact probe only — not full ffprobe dump"
+}
