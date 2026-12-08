@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<!-- Made with Bang Motion — Agent Raft video plank cinematic opener (seek-safe) -->
+<head>
+<meta charset="utf-8">
+<title>Unable to wander — video plank</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;700&family=Syne:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#F4F0E8; --mute:#9A958C;
+  --copper:#D4A574; --signal:#5EE0A8; --warn:#E07A5F;
+  --base:#0A0C10;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:100%;height:100%;background:#000;overflow:hidden}
+#stage{
+  position:fixed;left:50%;top:50%;width:1920px;height:1080px;overflow:hidden;
+  background:var(--base);color:var(--ink);
+  font-family:'IBM Plex Mono',monospace;
+  transform-origin:0 0;
+}
+#world{position:absolute;inset:0;transform-origin:50% 50%;will-change:transform}
+.bg{
+  position:absolute;inset:-15%;
+  background:
+    radial-gradient(55% 45% at 18% 30%, rgba(212,165,116,.22), transparent 60%),
+    radial-gradient(50% 40% at 82% 70%, rgba(94,224,168,.12), transparent 55%),
+    linear-gradient(160deg, #0A0C10 0%, #151a24 48%, #0C1016 100%);
+}
+.scan{
+  position:absolute;inset:0;pointer-events:none;opacity:.14;mix-blend-mode:overlay;
+  background:repeating-linear-gradient(0deg, transparent 0 3px, rgba(0,0,0,.35) 3px 4px);
+}
+.grid{
+  position:absolute;inset:-20%;opacity:.25;pointer-events:none;
+  background-image:
+    linear-gradient(rgba(232,228,220,.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(232,228,220,.07) 1px, transparent 1px);
+  background-size:80px 80px;
+}
+.orb{
+  position:absolute;width:560px;height:560px;border-radius:50%;left:1180px;top:-100px;
+  background:radial-gradient(circle, rgba(212,165,116,.4), transparent 68%);
+  filter:blur(10px);pointer-events:none;
+}
+.chip{
+  position:absolute;padding:16px 24px;border:1px solid rgba(232,228,220,.18);
+  background:rgba(18,21,28,.78);backdrop-filter:blur(10px);
+  font-size:24px;letter-spacing:.04em;color:var(--mute);
+  box-shadow:0 18px 50px rgba(0,0,0,.4);
+}
+.chip b{color:var(--copper);font-weight:700}
+.meter{
+  position:absolute;width:440px;height:20px;border:1px solid rgba(232,228,220,.22);
+  background:rgba(0,0,0,.4);overflow:hidden;left:120px;top:168px;
+}
+.meter > i{display:block;height:100%;width:100%;transform-origin:0 50%;background:linear-gradient(90deg,var(--warn),var(--copper))}
+.meter.ok > i{background:linear-gradient(90deg,var(--signal),#9af0c8)}
+.hud{
+  position:absolute;font-size:22px;letter-spacing:.16em;text-transform:uppercase;color:var(--mute);z-index:5;
+}
+.hud strong{color:var(--ink);font-weight:700;letter-spacing:.06em}
+.cover{
+  position:absolute;width:900px;height:506px;border-radius:12px;overflow:hidden;
+  left:960px;top:290px;outline:1px solid rgba(255,255,255,.1);
+  box-shadow:0 40px 110px rgba(0,0,0,.6);
+}
+.cover img{width:100%;height:100%;object-fit:cover;display:block}
+.line{
+  position:absolute;left:110px;top:320px;max-width:1550px;z-index:6;
+  font-family:'Syne',sans-serif;font-weight:800;font-size:96px;line-height:1.05;
+  letter-spacing:-.02em;color:#F4F0E8;text-shadow:0 8px 36px rgba(0,0,0,.75);
+  opacity:0;visibility:hidden;
+}
+.line .copper{color:var(--copper)}
+.line .good{color:var(--signal)}
+.sub{
+  position:absolute;left:118px;top:560px;max-width:980px;z-index:6;
+  font-size:30px;line-height:1.35;color:var(--mute);
+  opacity:0;visibility:hidden;
+}
+.stamp{
+  position:absolute;right:110px;top:110px;padding:12px 18px;z-index:6;
+  border:2px solid var(--copper);color:var(--copper);
+  font-size:26px;letter-spacing:.22em;transform:rotate(3deg);
+  opacity:0;visibility:hidden;
+}
+#vig{position:absolute;inset:0;pointer-events:none;z-index:8;
+  background:radial-gradient(70% 65% at 50% 48%, transparent 42%, rgba(0,0,0,.58))}
+#grain{position:absolute;inset:0;pointer-events:none;opacity:.08;mix-blend-mode:overlay;z-index:9;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+#dbg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);display:none;gap:12px;align-items:center;
+  padding:10px 14px;border-radius:12px;background:rgba(14,16,22,.92);color:#cfd5e3;font:13px system-ui;z-index:50}
+#dbg.on{display:flex}
+#dbg input{width:320px}
+</style>
+</head>
+<body>
+<div id="stage">
+  <div id="world">
+    <div class="bg" id="bg"></div>
+    <div class="grid" id="grid"></div>
+    <div class="orb" id="orb"></div>
+    <div class="scan" id="scan"></div>
+
+    <div class="chip" id="chipMake" style="left:150px;top:210px">make scenario.json <b>48kb</b></div>
+    <div class="chip" id="chipHelp" style="left:1260px;top:230px">ffmpeg -h full <b>token fire</b></div>
+    <div class="chip" id="chipJail" style="left:200px;top:740px">VIDEO_MCP_ROOT <b>jail</b></div>
+    <div class="chip" id="chipProbe" style="left:1300px;top:720px">probe <b>219 chars</b></div>
+
+    <div class="hud" id="hudTok" style="left:120px;top:118px">context load <strong id="tokNum">18420</strong></div>
+    <div class="meter" id="meter"><i id="meterFill"></i></div>
+    <div class="hud" id="hudRss" style="left:120px;top:208px">egress <strong id="egress">OPEN</strong></div>
+
+    <div class="cover" id="cover"><img src="assets/raft-cover.jpg" alt="Agent Raft"></div>
+  </div>
+
+  <div class="stamp" id="stamp">RAFT</div>
+
+  <div class="line" id="L1">Make dumps <span class="copper">burn context</span></div>
+  <div class="sub" id="S1">Agents paste scenarios instead of cutting clips</div>
+
+  <div class="line" id="L2">Measure <span class="copper">result_chars</span></div>
+  <div class="sub" id="S2">Not essays — tiny JSON from the tool edge</div>
+
+  <div class="line" id="L3">Root jail. <span class="good">Unable to wander</span></div>
+  <div class="sub" id="S3">VIDEO_MCP_ROOT · probe · cut · concat</div>
+
+  <div class="line" id="L4">Cut. Concat. <span class="copper">Ship</span></div>
+  <div class="sub" id="S4">One MCP · local ffmpeg · measurable</div>
+
+  <div class="line" id="L5"><span class="good">Agent Raft</span> video plank</div>
+  <div class="sub" id="S5">More rules. Less space. Footage stays local</div>
+
+  <div id="vig"></div>
+  <div id="grain"></div>
+</div>
+<div id="dbg"><button id="dPlay">Pause</button><input id="dScrub" type="range" min="0" max="1000" value="0"><span id="dClock">0.00s</span></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script>
+const W=1920,H=1080,DUR=32;
+const $=s=>document.querySelector(s);
+function fit(){
+  const s=Math.min(innerWidth/W,innerHeight/H);
+  $('#stage').style.transform=`translate(-50%,-50%) scale(${s})`;
+}
+addEventListener('resize',fit);fit();
+
+const lines=['#L1','#L2','#L3','#L4','#L5'];
+const subs=['#S1','#S2','#S3','#S4','#S5'];
+gsap.set([...lines,...subs,'#stamp','#cover','#chipMake','#chipHelp','#chipJail','#chipProbe'],{autoAlpha:0});
+gsap.set('#meterFill',{scaleX:1});
+gsap.set('#world',{x:0,y:0,scale:1});
+
+const tok={n:18420};
+const tl=gsap.timeline({
+  defaults:{ease:'power3.out'},
+  onComplete(){ tl.play(0); }
+});
+
+function showPair(line, sub, at){
+  tl.fromTo(line,{autoAlpha:0,y:36},{autoAlpha:1,y:0,duration:0.7,ease:'power3.out'},at)
+    .fromTo(sub,{autoAlpha:0,y:18},{autoAlpha:1,y:0,duration:0.55},at+0.15);
+}
+function hidePair(line, sub, at){
+  tl.to([line,sub],{autoAlpha:0,y:-18,duration:0.45,ease:'power2.in'},at);
+}
+
+/* living bg */
+tl.to('#grid',{x:140,y:-70,duration:DUR,ease:'none'},0)
+  .to('#orb',{x:-300,y:180,duration:DUR,ease:'none'},0)
+  .to('#scan',{y:50,duration:DUR,ease:'none'},0)
+  .to('#bg',{x:-50,duration:DUR,ease:'none'},0);
+
+/* beat 1 — problem */
+tl.to('#stamp',{autoAlpha:1,duration:0.4},0.15);
+showPair('#L1','#S1',0.3);
+tl.to('#chipMake',{autoAlpha:1,y:0,duration:0.55},0.7)
+  .to('#chipHelp',{autoAlpha:1,y:0,duration:0.55},1.0)
+  .to('#world',{x:-70,scale:1.08,duration:3.4,ease:'power1.inOut'},0.3)
+  .to(tok,{n:28400,duration:3.4,ease:'power1.in',onUpdate(){
+    $('#tokNum').textContent=Math.round(tok.n);
+    gsap.set('#meterFill',{scaleX:Math.min(1,tok.n/30000)});
+  }},0.5);
+hidePair('#L1','#S1',3.9);
+
+/* beat 2 — measure */
+showPair('#L2','#S2',4.2);
+tl.to('#world',{x:50,y:-24,scale:1.14,duration:3.0,ease:'power1.inOut'},4.2)
+  .to(tok,{n:219,duration:1.7,ease:'power2.inOut',onUpdate(){
+    $('#tokNum').textContent=Math.round(tok.n);
+  }},5.0)
+  .to('#meterFill',{scaleX:0.16,duration:1.5,ease:'power2.inOut'},5.0)
+  .to('#meter',{duration:0.01,onStart(){ $('#meter').classList.add('ok'); $('#egress').textContent='ZERO'; $('#egress').style.color='var(--signal)'; }},6.3)
+  .to('#chipProbe',{autoAlpha:1,y:0,duration:0.5},6.4);
+hidePair('#L2','#S2',9.6);
+
+/* beat 3 — jail */
+showPair('#L3','#S3',9.9);
+tl.to('#chipJail',{autoAlpha:1,y:0,duration:0.5},10.2)
+  .to('#cover',{autoAlpha:1,scale:1,x:0,duration:1.1,ease:'power3.out'},10.5)
+  .fromTo('#cover',{scale:0.9,x:90},{scale:1,x:0,duration:1.1,ease:'power3.out'},10.5)
+  .to('#world',{x:-130,y:28,scale:1.2,duration:4.8,ease:'power1.inOut'},10.0)
+  .to(['#chipMake','#chipHelp'],{autoAlpha:0.2,duration:0.7},11.0);
+hidePair('#L3','#S3',17.7);
+
+/* beat 4 — cut */
+showPair('#L4','#S4',18.0);
+tl.to('#world',{x:10,y:-8,scale:1.06,duration:3.6,ease:'power1.inOut'},18.0)
+  .fromTo('#cover',{clipPath:'inset(0% 0% 0% 0%)'},{clipPath:'inset(0% 38% 0% 0%)',duration:1.15,ease:'power3.inOut'},18.8)
+  .to('#cover',{clipPath:'inset(0% 0% 0% 0%)',duration:0.85,ease:'power3.inOut'},20.2)
+  .to('#stamp',{rotate:0,borderColor:'var(--signal)',color:'var(--signal)',duration:0.55},21.0);
+hidePair('#L4','#S4',25.5);
+
+/* beat 5 — close */
+showPair('#L5','#S5',25.8);
+tl.to('#world',{x:0,y:0,scale:1,duration:4.8,ease:'power2.inOut'},25.8)
+  .to(['#chipJail','#chipProbe'],{y:-24,duration:4.8,ease:'none'},25.8)
+  .to({}, {duration:1.0}, 30.8);
+
+window.OPENER={
+  ready:true,
+  DURATION:DUR,
+  tl,
+  seek(t){ tl.pause(); tl.time(Math.min(Math.max(0,t), DUR-0.001)); },
+  seekFrame(t){ this.seek(t); }
+};
+
+if(/debug=1/.test(location.search)){
+  $('#dbg').classList.add('on');
+  const scrub=$('#dScrub'), clock=$('#dClock'), btn=$('#dPlay');
+  scrub.max=DUR*100;
+  let playing=true;
+  btn.onclick=()=>{ playing=!playing; playing?tl.play():tl.pause(); btn.textContent=playing?'Pause':'Play'; };
+  scrub.oninput=()=>{ playing=false; btn.textContent='Play'; window.OPENER.seek(scrub.value/100); clock.textContent=(scrub.value/100).toFixed(2)+'s'; };
+  gsap.ticker.add(()=>{ if(!playing) return; scrub.value=tl.time()*100; clock.textContent=tl.time().toFixed(2)+'s'; });
+} else if(/clean=1/.test(location.search)){
+  tl.pause(0);
+} else {
+  tl.play(0);
+}
+</script>
+</body>
+</html>

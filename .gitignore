@@ -5,3 +5,4 @@
 Cargo.lock.bak
 demo/_font_test.mp4
 demo/*.concat.txt
+demo/motion/frames/
