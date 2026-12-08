@@ -10,12 +10,12 @@ Agents editing video via Make / pasted ffmpeg essays burn **tokens** and can **w
 
 | Step | `result_chars` (tool JSON) |
 | --- | ---: |
-| title_card ×3 | ~139–143 each |
-| concat | ~136 |
-| cut | ~125 |
-| final probe | ~218 |
+| title_card ×3 | 144 / 143 / 140 |
+| concat | 137 |
+| cut | 125 |
+| final probe | 219 |
 
-All ≪ 2_000 (probe cap). Final demo ~7.5s, h264, local only, **zero egress**.
+All ≪ 2_000 (probe cap). Final demo **7.56s**, **~41 KB**, h264, local only, **zero egress**.
 
 ## Output
 
