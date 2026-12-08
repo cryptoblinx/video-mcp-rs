@@ -1,0 +1,7 @@
+file 'demo/ste100-matrix/chapters-v/1a-desk-without-finished.mp4'
+file 'demo/ste100-matrix/chapters-v/1b-desk-with-finished.mp4'
+file 'demo/ste100-matrix/chapters-v/2a-jar-without-finished.mp4'
+file 'demo/ste100-matrix/chapters-v/2b-jar-with-finished.mp4'
+file 'demo/ste100-matrix/chapters-v/3a-path-without-finished.mp4'
+file 'demo/ste100-matrix/chapters-v/3b-path-with-finished.mp4'
+file 'demo/ste100-matrix/chapters-v/4-scorecard-finished.mp4'

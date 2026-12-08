@@ -6,7 +6,8 @@ STE100 English. Six story beats + scorecard. Built with bang-motion timeline, Pl
 
 | File | What |
 | --- | --- |
-| `ste100-with-vs-without.mp4` | Full ~60s comparison reel |
+| `ste100-with-vs-without-9x16.mp4` | Full ~60s reel **1080×1920** (phone) |
+| `ste100-with-vs-without.mp4` | Old broken landscape dogfood (mixed sizes) — ignore |
 | `chapters/1a-desk-without-finished.mp4` | Idea 1 without |
 | `chapters/1b-desk-with-finished.mp4` | Idea 1 with |
 | `chapters/2a-jar-without-finished.mp4` | Idea 2 without |
