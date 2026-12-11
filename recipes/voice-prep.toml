@@ -1,0 +1,16 @@
+# Prepare a loose voice or sound before it is mixed: -16 LUFS, not the -14 of a final master.
+name = "voice-prep"
+summary = "Measure a loose voice or sound, level it to -16 LUFS for mixing, measure again."
+
+[values]
+loudness_lufs = -16.0
+true_peak = -1.5
+lra = 11.0
+
+[[steps]]
+tool = "loudness"
+args = { path = "{input}" }
+
+[[steps]]
+tool = "master_export"
+args = { input = "{input}", output = "{name}/voice.m4a", target_lufs = "$loudness_lufs", true_peak = "$true_peak", lra = "$lra" }

@@ -15,10 +15,12 @@ use std::path::{Path, PathBuf};
 
 use crate::audio::{self, LoudnessOut, MasterArgs, MasterParams};
 use crate::edit::{self, CutMode};
-use crate::paths::{PNG_EXTS, Root, VIDEO_EXTS};
+use crate::paths::{MASTER_EXTS, PNG_EXTS, Root, VIDEO_EXTS};
 use crate::probe::{self, ProbeOut, echo_path};
 use crate::qc::{self, SpecArgs};
+use crate::recipe;
 use crate::sheet::{self, SheetArgs};
+use serde_json::{Value, json};
 
 pub const INSTRUCTIONS: &str = "Local ffmpeg video tools. Inputs: paths under VIDEO_MCP_ROOT. \
 Outputs: paths relative to out/, never overwritten unless overwrite=true. No network. Small JSON answers.";
@@ -41,7 +43,7 @@ pub struct CutArgs {
     pub start_secs: f64,
     /// Max 120.
     pub duration_secs: f64,
-    /// Default copy (keyframe start); exact re-encodes.
+    /// exact re-encodes.
     #[serde(default)]
     pub mode: CutMode,
     #[serde(default)]
@@ -136,7 +138,7 @@ impl VideoServer {
         self.done("cut", r.await)
     }
 
-    #[tool(description = "Join clips without re-encoding; refuses mismatched size, fps or codecs.")]
+    #[tool(description = "Join clips without re-encoding; refuses mismatches.")]
     async fn concat(&self, Parameters(a): Parameters<ConcatArgs>) -> Answer {
         let r = async {
             if a.inputs.len() < 2 || a.inputs.len() > edit::MAX_CONCAT {
@@ -155,7 +157,7 @@ impl VideoServer {
     }
 
     #[tool(
-        description = "QC a clip or still: aspect, size, codecs, duration, fps, audio, 9:16 safe zone, generator metadata. Lists only failing checks.",
+        description = "QC: aspect, size, codecs, length, fps, audio, safe zone, hidden metadata. Lists failures only.",
         annotations(read_only_hint = true)
     )]
     async fn spec_check(&self, Parameters(a): Parameters<SpecArgs>) -> Answer {
@@ -164,10 +166,10 @@ impl VideoServer {
             let reference_duration = match &a.reference {
                 Some(rp) => {
                     let (rpath, _) = self.read(rp)?;
+                    let m = probe::probe(&rpath).await?;
                     Some(
-                        probe::probe(&rpath)
-                            .await?
-                            .duration
+                        m.video_duration
+                            .or(m.duration)
                             .ok_or("reference has no duration")?,
                     )
                 }
@@ -205,9 +207,7 @@ impl VideoServer {
         self.done("loudness", r.await)
     }
 
-    #[tool(
-        description = "Final master: loudnorm, video copied, AAC 48k, metadata stripped. Measures the result."
-    )]
+    #[tool(description = "Final master: loudnorm, video copied, AAC 48k, metadata stripped.")]
     async fn master_export(&self, Parameters(a): Parameters<MasterArgs>) -> Answer {
         let r = async {
             let p = MasterParams {
@@ -218,13 +218,13 @@ impl VideoServer {
             };
             audio::validate(&p)?;
             let (input, _) = self.read(&a.input)?;
-            let (output, shown) = self.write(&a.output, a.overwrite, VIDEO_EXTS)?;
+            let (output, shown) = self.write(&a.output, a.overwrite, MASTER_EXTS)?;
             json(&audio::master_export(&input, &output, &p, a.overwrite, &shown).await?)
         };
         self.done("master_export", r.await)
     }
 
-    #[tool(description = "PNG grid of evenly spaced frames, last frame included.")]
+    #[tool(description = "PNG grid of frames, last frame included.")]
     async fn contact_sheet(&self, Parameters(a): Parameters<SheetArgs>) -> Answer {
         let r = async {
             sheet::check_args(&a)?;
@@ -233,6 +233,191 @@ impl VideoServer {
             json(&sheet::contact_sheet(&input, &output, &a, &shown).await?)
         };
         self.done("contact_sheet", r.await)
+    }
+
+    #[tool(description = "Run a recipe. At a stop, show the person, then resume with from_step.")]
+    async fn run_recipe(&self, Parameters(a): Parameters<RecipeArgs>) -> Answer {
+        let r = self.run_recipe_inner(a);
+        // Step answers were already cleaned; this cleans the recipe's own errors.
+        self.done("run_recipe", r.await)
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct RecipeArgs {
+    pub recipe: recipe::Name,
+    pub input: String,
+    pub reference: Option<String>,
+    pub name: Option<String>,
+    pub from_step: Option<usize>,
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+/// What `run_recipe` answers. Full step answers go to `out/{name}/recipe-log.jsonl`.
+#[derive(Debug, Serialize)]
+pub struct RecipeOut {
+    pub recipe: String,
+    /// done | stopped | halted | failed
+    pub status: &'static str,
+    /// Step it ended on.
+    pub step: usize,
+    pub of: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from_step: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub steps: Vec<String>,
+    pub log: String,
+}
+
+/// Tools that write, and so take the run's `overwrite`.
+const WRITING_TOOLS: [&str; 4] = ["cut", "concat", "master_export", "contact_sheet"];
+
+fn args_of<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, String> {
+    serde_json::from_value(v).map_err(|e| format!("bad step args: {e}"))
+}
+
+impl VideoServer {
+    /// Call a tool by name, exactly as an MCP client would.
+    pub async fn dispatch(&self, tool: &str, args: Value) -> Answer {
+        match tool {
+            "probe" => self.probe(Parameters(args_of(args)?)).await,
+            "cut" => self.cut(Parameters(args_of(args)?)).await,
+            "concat" => self.concat(Parameters(args_of(args)?)).await,
+            "spec_check" => self.spec_check(Parameters(args_of(args)?)).await,
+            "loudness" => self.loudness(Parameters(args_of(args)?)).await,
+            "master_export" => self.master_export(Parameters(args_of(args)?)).await,
+            "contact_sheet" => self.contact_sheet(Parameters(args_of(args)?)).await,
+            other => Err(format!("unknown tool {other}")),
+        }
+    }
+
+    async fn run_recipe_inner(&self, a: RecipeArgs) -> Answer {
+        let rec = recipe::builtin(a.recipe.as_str())?;
+        let name = a
+            .name
+            .clone()
+            .unwrap_or_else(|| recipe::name_from_input(&a.input));
+        recipe::check_name(&name)?;
+        if rec.uses_reference() && a.reference.is_none() {
+            return Err(format!(
+                "recipe {} needs reference (the original file)",
+                rec.name
+            ));
+        }
+        // Fail fast on a bad input before any folder is made.
+        self.read(&a.input)?;
+        if let Some(r) = &a.reference {
+            self.read(r)?;
+        }
+        let of = rec.steps.len();
+        let start = a.from_step.unwrap_or(1);
+        if start == 0 || start > of {
+            return Err(format!("from_step must be 1..={of}"));
+        }
+        let (log_path, log_shown) =
+            self.write(&format!("{name}/recipe-log.jsonl"), true, &["jsonl"])?;
+        let fill = recipe::Fill {
+            input: &a.input,
+            name: &name,
+            reference: a.reference.as_deref(),
+        };
+        let mut out = RecipeOut {
+            recipe: rec.name.clone(),
+            status: "done",
+            step: of,
+            of,
+            ask: None,
+            from_step: None,
+            error: None,
+            steps: Vec::new(),
+            log: echo_path(&log_shown),
+        };
+        for n in start..=of {
+            out.step = n;
+            match rec.action(n, &fill)? {
+                recipe::Action::Stop(text) => {
+                    log_line(&log_path, n, "stop", &json!({ "ask": text }));
+                    out.status = "stopped";
+                    out.ask = Some(crate::errors::truncate(&text, 300));
+                    out.from_step = (n < of).then_some(n + 1);
+                    break;
+                }
+                recipe::Action::Call {
+                    tool,
+                    mut args,
+                    halt_on_fail,
+                } => {
+                    if a.overwrite && WRITING_TOOLS.contains(&tool.as_str()) {
+                        args["overwrite"] = Value::Bool(true);
+                    }
+                    let res = Box::pin(self.dispatch(&tool, args)).await;
+                    match res {
+                        Ok(text) => {
+                            let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+                            log_line(&log_path, n, &tool, &v);
+                            out.steps.push(step_summary(n, &tool, &v));
+                            if halt_on_fail && v["verdict"] == "fail" {
+                                out.status = "halted";
+                                out.from_step = Some(n);
+                                break;
+                            }
+                        }
+                        Err(e) => {
+                            log_line(&log_path, n, &tool, &json!({ "error": e }));
+                            out.steps.push(format!("{n} {tool}: error"));
+                            out.status = "failed";
+                            out.error = Some(e);
+                            out.from_step = Some(n);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        json(&out)
+    }
+}
+
+/// One short line per step: the verdict, output or loudness, whichever the tool answers.
+fn step_summary(n: usize, tool: &str, v: &Value) -> String {
+    let detail = if let Some(verdict) = v["verdict"].as_str() {
+        let issues: Vec<&str> = v["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["check"].as_str())
+            .collect();
+        if issues.is_empty() {
+            verdict.to_owned()
+        } else {
+            format!("{verdict} ({})", issues.join(","))
+        }
+    } else if let Some(o) = v["output"].as_str() {
+        match v["after"]["i_lufs"].as_f64() {
+            Some(i) => format!("{o} at {i} LUFS"),
+            None => o.to_owned(),
+        }
+    } else if let Some(i) = v["i_lufs"].as_f64() {
+        format!("{i} LUFS, TP {}", v["tp_dbtp"])
+    } else {
+        "ok".into()
+    };
+    crate::errors::truncate(&format!("{n} {tool}: {detail}"), 120)
+}
+
+fn log_line(path: &Path, step: usize, tool: &str, v: &Value) {
+    use std::io::Write;
+    let line = json!({ "step": step, "tool": tool, "answer": v });
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{line}");
     }
 }
 

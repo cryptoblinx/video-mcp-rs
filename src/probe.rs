@@ -9,6 +9,8 @@ use crate::ffmpeg::{self, PROBE_TIMEOUT, s};
 #[derive(Debug, Clone, Default)]
 pub struct MediaInfo {
     pub duration: Option<f64>,
+    /// Duration of the first video stream (the edit's frames), when the file states it.
+    pub video_duration: Option<f64>,
     pub size_bytes: Option<u64>,
     pub width: Option<u64>,
     pub height: Option<u64>,
@@ -81,6 +83,7 @@ pub fn parse(v: &Value) -> MediaInfo {
             _ => {}
         }
     }
+    m.video_duration = video_duration;
     m.duration = str_num(v.pointer("/format/duration")).or(video_duration);
     m
 }

@@ -1,0 +1,118 @@
+[
+  {
+    "sample": "reel",
+    "tool": "probe",
+    "args": {
+      "path": "reel.mp4"
+    },
+    "error": false,
+    "answer": "{\"path\":\"reel.mp4\",\"duration_secs\":19.8,\"width\":1080,\"height\":1920,\"fps\":60.0,\"video_codec\":\"h264\",\"size_bytes\":17583778}"
+  },
+  {
+    "sample": "reel",
+    "tool": "spec_check",
+    "args": {
+      "path": "reel.mp4"
+    },
+    "error": false,
+    "answer": "{\"path\":\"reel.mp4\",\"verdict\":\"fail\",\"passed\":6,\"size\":\"1080x1920\",\"fps\":60.0,\"duration_secs\":19.8,\"issues\":[{\"check\":\"audio\",\"verdict\":\"fail\",\"detail\":\"no audio stream\"}]}"
+  },
+  {
+    "sample": "reel",
+    "tool": "contact_sheet",
+    "args": {
+      "input": "reel.mp4",
+      "output": "sheet-reel.png",
+      "cols": 9,
+      "rows": 4,
+      "thumb_width": 160
+    },
+    "error": false,
+    "answer": "{\"output\":\"out/sheet-reel.png\",\"frames\":36,\"grid\":\"9x4\",\"includes_last\":true,\"last_frame_secs\":19.783}"
+  },
+  {
+    "sample": "reel",
+    "tool": "run_recipe",
+    "args": {
+      "recipe": "reel-final",
+      "input": "reel.mp4",
+      "name": "reel"
+    },
+    "error": false,
+    "answer": "{\"recipe\":\"reel-final\",\"status\":\"halted\",\"step\":1,\"of\":5,\"from_step\":1,\"steps\":[\"1 spec_check: fail (audio)\"],\"log\":\"out/reel/recipe-log.jsonl\"}"
+  },
+  {
+    "sample": "take",
+    "tool": "probe",
+    "args": {
+      "path": "take.mp4"
+    },
+    "error": false,
+    "answer": "{\"path\":\"take.mp4\",\"duration_secs\":8.096,\"width\":720,\"height\":1280,\"fps\":24.0,\"video_codec\":\"h264\",\"audio_codec\":\"aac\",\"size_bytes\":6176209}"
+  },
+  {
+    "sample": "take",
+    "tool": "loudness",
+    "args": {
+      "path": "take.mp4"
+    },
+    "error": false,
+    "answer": "{\"path\":\"take.mp4\",\"i_lufs\":-14.3,\"tp_dbtp\":-1.1,\"lra_lu\":2.4}"
+  },
+  {
+    "sample": "take",
+    "tool": "spec_check",
+    "args": {
+      "path": "take.mp4",
+      "profile": "basic"
+    },
+    "error": false,
+    "answer": "{\"path\":\"take.mp4\",\"verdict\":\"pass\",\"passed\":5,\"size\":\"720x1280\",\"fps\":24.0,\"duration_secs\":8.096}"
+  },
+  {
+    "sample": "take",
+    "tool": "run_recipe",
+    "args": {
+      "recipe": "take-qc",
+      "input": "take.mp4",
+      "name": "take"
+    },
+    "error": false,
+    "answer": "{\"recipe\":\"take-qc\",\"status\":\"stopped\",\"step\":4,\"of\":4,\"ask\":\"Show the person out/take/take-strip.png. Check hands, mic and eyes, and compare the words to the script (an extra word means babble: regenerate). Keep the take or regenerate it?\",\"steps\":[\"1 spec_check: pass\",\"2 contact_sheet: out/take/take-strip.png\",\"3 loudness: -14.3 LUFS, TP -1.1\"],\"log\":\"out/take/recipe-log.jsonl\"}"
+  },
+  {
+    "sample": "take",
+    "tool": "master_export",
+    "args": {
+      "input": "take.mp4",
+      "output": "take/final.mp4",
+      "target_lufs": -14,
+      "ai_label": "AI-generated content"
+    },
+    "error": false,
+    "answer": "{\"output\":\"out/take/final.mp4\",\"after\":{\"i_lufs\":-13.9,\"tp_dbtp\":-1.5,\"lra_lu\":2.6},\"metadata_clean\":true,\"ai_label\":true}"
+  },
+  {
+    "sample": "take",
+    "tool": "spec_check",
+    "args": {
+      "path": "out/take/final.mp4",
+      "profile": "basic",
+      "safe_zone": false
+    },
+    "error": false,
+    "answer": "{\"path\":\"out/take/final.mp4\",\"verdict\":\"pass\",\"passed\":4,\"size\":\"720x1280\",\"fps\":24.0,\"duration_secs\":8.1}"
+  },
+  {
+    "sample": "take",
+    "tool": "cut",
+    "args": {
+      "input": "take.mp4",
+      "output": "../outside.mp4",
+      "start_secs": 0,
+      "duration_secs": 2
+    },
+    "error": true,
+    "answer": "output must not contain .. or a drive prefix"
+  }
+]

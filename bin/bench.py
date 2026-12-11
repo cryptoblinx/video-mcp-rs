@@ -186,7 +186,7 @@ def main() -> int:
               "Bash side = the bytes an agent reads back from the same command run today (stdout + stderr).",
               f"Clips without an audio track (no loudness or master rows): {', '.join(skipped) or 'none'}.", "",
               "## Fixed cost", "",
-              f"- `tools/list`: **{tools_bytes} bytes** for all 7 tools (~{tools_bytes // 4} tokens), paid once per session.",
+              f"- `tools/list`: **{tools_bytes} bytes** for all {len(res["tools"])} tools (~{tools_bytes // 4} tokens), paid once per session.",
               f"- Server RSS: **{idle_rss / 2**20:.1f} MiB idle**, **{peak_rss / 2**20:.1f} MiB peak** over the whole run (ffmpeg itself not counted).", "",
               "## Per answer and time", "",
               "| Sample | Work | MCP bytes (median / max) | Bash bytes (median) | Ratio | MCP p50 / p95 s | Bash p50 / p95 s | Overhead p50 |",

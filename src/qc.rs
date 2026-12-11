@@ -52,17 +52,16 @@ pub enum Profile {
 #[derive(Debug, Deserialize, JsonSchema, Default)]
 pub struct SpecArgs {
     pub path: String,
-    /// Default reel-9x16 (adds 1080x1920, h264, aac).
+    /// reel-9x16 adds 1080x1920, h264, aac.
     #[serde(default)]
     pub profile: Profile,
-    /// W:H, default 9:16.
     pub aspect: Option<String>,
     pub min_secs: Option<f64>,
     pub max_secs: Option<f64>,
     pub fps: Option<f64>,
     pub require_audio: Option<bool>,
     pub safe_zone: Option<bool>,
-    /// File whose duration must match within 0.05 s.
+    /// Same video length within 0.05 s.
     pub reference: Option<String>,
 }
 
@@ -171,7 +170,9 @@ pub async fn run_checks(path: &Path, o: &Options) -> (Option<MediaInfo>, Vec<Che
             checks.push(check_duration(info.duration, o.min_secs, o.max_secs));
         }
         if let Some(r) = o.reference_duration {
-            checks.push(check_reference(info.duration, r));
+            // Video against video: the edit must not drop or add frames. (A master's audio may
+            // run up to 0.1 s past the video: loudnorm pads to 100 ms blocks.)
+            checks.push(check_reference(info.video_duration.or(info.duration), r));
         }
         if let Some(want) = o.fps {
             let ok = info.fps.is_some_and(|f| (f - want).abs() < 0.01);

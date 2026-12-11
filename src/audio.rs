@@ -86,13 +86,11 @@ pub fn parse_summary(stderr: &str) -> Option<Loudness> {
 pub struct MasterArgs {
     pub input: String,
     pub output: String,
-    /// From the recipe; final reels -14.
+    /// Final reels -14.
     pub target_lufs: f64,
-    /// dBTP, default -1.5.
     pub true_peak: Option<f64>,
-    /// LU, default 11.
     pub lra: Option<f64>,
-    /// Written as the comment tag.
+    /// comment tag
     pub ai_label: Option<String>,
     #[serde(default)]
     pub overwrite: bool,

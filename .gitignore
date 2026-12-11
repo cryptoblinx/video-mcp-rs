@@ -12,3 +12,7 @@ pw-frames-*/
 frames*/
 frames-*/
 demo/ste100-matrix/node_modules/
+
+# Demo videos live in the separate video-mcp-rs-examples repo
+demo/
+__pycache__/

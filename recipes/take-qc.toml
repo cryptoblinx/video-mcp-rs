@@ -1,0 +1,22 @@
+# QC of one generated talking take (Seedance / MiniMax) before it goes into an edit.
+name = "take-qc"
+summary = "Strip of frames for hands, mic and eyes, loudness, hidden generator metadata; stop to keep or regenerate."
+
+[values]
+# Talking-tip recipe: a 2 fps strip, 8 x 2, for hands / mic / eyes.
+contact_sheet = "8x2"
+
+[[steps]]
+tool = "spec_check"
+args = { path = "{input}", profile = "basic", safe_zone = false }
+
+[[steps]]
+tool = "contact_sheet"
+args = { input = "{input}", output = "{name}/take-strip.png", cols = 8, rows = 2 }
+
+[[steps]]
+tool = "loudness"
+args = { path = "{input}" }
+
+[[steps]]
+stop = "Show the person out/{name}/take-strip.png. Check hands, mic and eyes, and compare the words to the script (an extra word means babble: regenerate). Keep the take or regenerate it?"

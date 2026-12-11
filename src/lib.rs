@@ -7,6 +7,7 @@ pub mod ffmpeg;
 pub mod paths;
 pub mod probe;
 pub mod qc;
+pub mod recipe;
 pub mod schema;
 pub mod server;
 pub mod sheet;

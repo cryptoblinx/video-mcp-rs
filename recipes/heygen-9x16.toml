@@ -1,0 +1,47 @@
+# Finish an avatar video made in HeyGen at 9:16 with burned-in captions (flow tested 2026-11-23).
+# {input} is the captioned render, {reference} the raw HeyGen download it was made from.
+name = "heygen-9x16"
+summary = "Check the captioned render against the raw HeyGen file (1080x1920, 25 fps, same length), stop for a look, master to -14 LUFS."
+
+[values]
+loudness_lufs = -14.0
+true_peak = -1.5
+lra = 11.0
+fps = 25.0
+safe_zone = [0.193, 0.778]
+
+# Caption style (anti-AI-slop bible, WAY 01): sans bold with a black outline, never italic serif,
+# no animation (each phrase cuts in and out), 3-6 words per phrase following the breath.
+[values.captions]
+font = "Inter"
+weight = 900
+size_px = 68
+color = "white"
+outline = "black"
+side_margin_px = 120
+# Bottom of the caption block at 1410 px = 0.73 of the height: over the collar, under the chin
+# (which sits near 0.62 in HeyGen's 9:16), inside the 0.778 safe edge.
+block_bottom = 0.73
+words_per_phrase = [3, 6]
+animation = "none"
+
+[[steps]]
+tool = "spec_check"
+args = { path = "{input}", profile = "reel-9x16", fps = "$fps", reference = "{reference}" }
+halt_on_fail = true
+
+[[steps]]
+tool = "contact_sheet"
+args = { input = "{input}", output = "{name}/sheet.png", cols = 9, rows = 4 }
+
+[[steps]]
+stop = "Show the person out/{name}/sheet.png: captions readable, never over the chin, inside the safe box, the last frame clean. Continue only on their yes."
+
+[[steps]]
+tool = "master_export"
+args = { input = "{input}", output = "{name}/final.mp4", target_lufs = "$loudness_lufs", true_peak = "$true_peak", lra = "$lra" }
+
+[[steps]]
+tool = "spec_check"
+args = { path = "out/{name}/final.mp4", profile = "reel-9x16", fps = "$fps", reference = "{reference}" }
+halt_on_fail = true

@@ -11,7 +11,7 @@ fn client() -> Option<Client> {
 }
 
 #[test]
-fn tools_list_is_small_and_has_the_seven_tools() {
+fn tools_list_is_small_and_has_the_eight_tools() {
     let Some(mut c) = client() else { return };
     let (raw, r) = c.request_raw("tools/list", json!({}));
     let mut names: Vec<&str> = r["tools"]
@@ -30,6 +30,7 @@ fn tools_list_is_small_and_has_the_seven_tools() {
             "loudness",
             "master_export",
             "probe",
+            "run_recipe",
             "spec_check"
         ]
     );
@@ -335,4 +336,87 @@ fn enums_survive_schema_compaction() {
         tool("spec_check")["inputSchema"]["properties"]["profile"]["enum"],
         json!(["reel-9x16", "basic"])
     );
+}
+
+#[test]
+fn reel_final_runs_stops_for_the_person_then_finishes() {
+    let Some(mut c) = client() else { return };
+    let v = c.ok(
+        "run_recipe",
+        json!({"recipe": "reel-final", "input": "reel.mp4", "name": "rf"}),
+    );
+    assert_eq!(v["status"], "stopped", "{v}");
+    assert_eq!(v["step"], 3);
+    assert_eq!(v["from_step"], 4);
+    assert!(v["ask"].as_str().unwrap().contains("out/rf/sheet.png"));
+    assert!(fixtures().path().join("out/rf/sheet.png").is_file());
+    assert!(
+        !fixtures().path().join("out/rf/final.mp4").exists(),
+        "mastered before the stop"
+    );
+
+    let (_, text) = c.call(
+        "run_recipe",
+        json!({"recipe": "reel-final", "input": "reel.mp4", "name": "rf", "from_step": 4}),
+    );
+    let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["status"], "done", "{v}");
+    assert!(text.len() <= 800, "{} bytes", text.len());
+    assert!(fixtures().path().join("out/rf/final.mp4").is_file());
+    let log = std::fs::read_to_string(fixtures().path().join("out/rf/recipe-log.jsonl")).unwrap();
+    assert_eq!(log.lines().count(), 5);
+
+    // a second full run refuses to overwrite, unless asked
+    let v = c.ok(
+        "run_recipe",
+        json!({"recipe": "reel-final", "input": "reel.mp4", "name": "rf"}),
+    );
+    assert_eq!(v["status"], "failed");
+    assert!(v["error"].as_str().unwrap().contains("overwrite"));
+}
+
+#[test]
+fn reel_final_halts_on_a_wrong_format() {
+    let Some(mut c) = client() else { return };
+    let v = c.ok(
+        "run_recipe",
+        json!({"recipe": "reel-final", "input": "land.mp4", "name": "rf-land"}),
+    );
+    assert_eq!(v["status"], "halted", "{v}");
+    assert_eq!(v["step"], 1);
+    assert!(v["steps"][0].as_str().unwrap().contains("fail"));
+}
+
+#[test]
+fn voice_prep_levels_to_minus_16() {
+    let Some(mut c) = client() else { return };
+    let v = c.ok(
+        "run_recipe",
+        json!({"recipe": "voice-prep", "input": "reel_b.mp4", "name": "vp"}),
+    );
+    assert_eq!(v["status"], "done", "{v}");
+    let l = c.ok("loudness", json!({"path": "out/vp/voice.m4a"}));
+    assert!((l["i_lufs"].as_f64().unwrap() + 16.0).abs() <= 1.0, "{l}");
+}
+
+#[test]
+fn recipe_inputs_are_checked_first() {
+    let Some(mut c) = client() else { return };
+    for args in [
+        json!({"recipe": "nope", "input": "reel.mp4"}),
+        json!({"recipe": "reel-final", "input": "reel.mp4", "name": "../escape"}),
+        json!({"recipe": "reel-final", "input": "missing.mp4", "name": "rmiss"}),
+        json!({"recipe": "heygen-9x16", "input": "reel.mp4", "name": "hg"}),
+        json!({"recipe": "reel-final", "input": "reel.mp4", "name": "rz", "from_step": 9}),
+    ] {
+        let (err, text) = c.call("run_recipe", args.clone());
+        assert!(err, "{args}: {text}");
+        assert!(text.chars().count() <= 300);
+    }
+    for d in ["rmiss", "hg", "rz"] {
+        assert!(
+            !fixtures().path().join("out").join(d).exists(),
+            "{d} created by a refused run"
+        );
+    }
 }

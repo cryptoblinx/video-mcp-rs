@@ -16,11 +16,11 @@ pub struct SheetArgs {
     pub input: String,
     /// .png
     pub output: String,
-    /// 1-12, default 9.
+    /// 1-12
     pub cols: Option<u32>,
-    /// 1-8, default 4.
+    /// 1-8
     pub rows: Option<u32>,
-    /// 80-480, default 240.
+    /// 80-480
     pub thumb_width: Option<u32>,
     #[serde(default)]
     pub overwrite: bool,

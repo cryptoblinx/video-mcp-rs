@@ -1,0 +1,40 @@
+# Finish a 9:16 reel: the last steps of our approved AI UGC ad (2026-10-21) and
+# talking-tip (2026-10-24) recipes, after the edit is rendered.
+name = "reel-final"
+summary = "QC a rendered 9:16 reel, stop for a look at the frames, master to -14 LUFS, QC the master."
+
+[values]
+# Final masters for social go to -14 LUFS integrated, -1.5 dBTP, LRA 11.
+loudness_lufs = -14.0
+true_peak = -1.5
+lra = 11.0
+size = "1080x1920"
+# Measured Instagram/TikTok safe box, as fractions of the frame height: all content inside.
+safe_zone = [0.193, 0.778]
+# Keep clear of the outer ~9 % on each side (platforms crop the sides on tall phones).
+side_margin = 0.09
+caption_baseline = [0.53, 0.60]
+title_block = [0.13, 0.33]
+cta_max = 0.75
+contact_sheet = "9x4"
+
+[[steps]]
+tool = "spec_check"
+args = { path = "{input}", profile = "reel-9x16" }
+halt_on_fail = true
+
+[[steps]]
+tool = "contact_sheet"
+args = { input = "{input}", output = "{name}/sheet.png", cols = 9, rows = 4 }
+
+[[steps]]
+stop = "Show the person out/{name}/sheet.png: hands, eyes, captions and titles inside 0.193-0.778 of the height, and the last frame. Continue only on their yes."
+
+[[steps]]
+tool = "master_export"
+args = { input = "{input}", output = "{name}/final.mp4", target_lufs = "$loudness_lufs", true_peak = "$true_peak", lra = "$lra" }
+
+[[steps]]
+tool = "spec_check"
+args = { path = "out/{name}/final.mp4", profile = "reel-9x16", reference = "{input}" }
+halt_on_fail = true

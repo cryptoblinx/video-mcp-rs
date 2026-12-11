@@ -12,6 +12,8 @@ pub const MAX_PATH_CHARS: usize = 512;
 pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm"];
 /// Image outputs `contact_sheet` may write.
 pub const PNG_EXTS: &[&str] = &["png"];
+/// `master_export` may also write an audio-only `.m4a` (voices before mixing).
+pub const MASTER_EXTS: &[&str] = &["mp4", "mov", "m4v", "mkv", "webm", "m4a"];
 
 #[derive(Clone, Debug)]
 pub struct Root {
