@@ -11,6 +11,7 @@ pub mod recipe;
 pub mod schema;
 pub mod server;
 pub mod sheet;
+pub mod tree;
 
 pub use paths::Root;
 pub use server::VideoServer;

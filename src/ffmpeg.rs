@@ -71,22 +71,33 @@ pub fn harden(cmd: &str, args: &[String]) -> Vec<String> {
 }
 
 pub async fn run(cmd: &str, args: &[String], limit: Duration) -> Result<Output, String> {
-    let mut child = Command::new(cmd)
+    let mut command = Command::new(cmd);
+    command
         .args(harden(cmd, args))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    crate::tree::prepare(&mut command);
+    let mut child = command
         .spawn()
         .map_err(|e| format!("{cmd} failed to start: {}", e.kind()))?;
+    // Declared after `child`, so on a dropped future (client cancelled) the whole tree is
+    // killed first, then the direct child.
+    let mut tree = crate::tree::Tree::attach(&child);
     let stdout = drain(child.stdout.take());
     let stderr = drain(child.stderr.take());
     let status = match tokio::time::timeout(limit, child.wait()).await {
-        Ok(r) => r.map_err(|e| format!("{cmd} failed: {}", e.kind()))?,
+        Ok(r) => {
+            tree.disarm();
+            r.map_err(|e| format!("{cmd} failed: {}", e.kind()))?
+        }
         Err(_) => {
-            // Kill and wait until it is gone, so its output file is released before cleanup.
-            // (If this future is dropped instead, kill_on_drop still kills it.)
+            // Kill the whole tree (the real encoder may be a grandchild behind a launcher), then
+            // wait for the direct child, so the output file is released before cleanup.
+            tree.kill();
             let _ = child.kill().await;
+            let _ = tokio::time::timeout(Duration::from_secs(5), stdout).await;
             return Err(format!("{cmd} timed out after {}s", limit.as_secs()));
         }
     };

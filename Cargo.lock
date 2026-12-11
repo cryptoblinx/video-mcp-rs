@@ -1023,6 +1023,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "flate2",
+ "libc",
  "rmcp",
  "schemars",
  "serde",
@@ -1032,6 +1033,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "windows-sys",
 ]
 
 [[package]]
