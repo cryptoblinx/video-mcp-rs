@@ -70,7 +70,7 @@
 
     ],
     "format": {
-        "filename": "<repo>\\demo\\ste100-matrix\\pipeline-logs\\sample.mp4",
+        "filename": "sample.mp4",
         "nb_streams": 1,
         "nb_programs": 0,
         "nb_stream_groups": 0,

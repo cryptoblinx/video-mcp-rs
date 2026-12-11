@@ -1,297 +1,257 @@
-//! Thin ffmpeg/ffprobe wrappers with hard caps.
+//! Run ffmpeg/ffprobe with a time limit, hardened inputs and capped output.
+//!
+//! - The child is killed when the limit hits or the calling future is dropped (client cancelled).
+//! - Every input is opened with `-protocol_whitelist file` and a container whitelist, so a
+//!   playlist or concat file planted under the root cannot pull in files from elsewhere.
+//! - stdout/stderr are read to at most [`MAX_PIPE_BYTES`].
+//! - Encodes are written to a hidden temp file and published at the end, never over an existing
+//!   file unless the call asked for `overwrite`.
 
-use serde::Serialize;
-use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
-/// Max seconds a single cut or title card may produce.
-pub const MAX_CLIP_SECS: f64 = 120.0;
-/// Max inputs to concat.
-pub const MAX_CONCAT: usize = 12;
-/// Max characters of probe JSON returned to the model.
-pub const MAX_PROBE_CHARS: usize = 2_000;
+/// Time limit for ffprobe and single-frame reads.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(60);
+/// Default time limit for encodes; `VIDEO_MCP_TIMEOUT_SECS` overrides it (1..=3600).
+pub const DEFAULT_EDIT_TIMEOUT_SECS: u64 = 600;
+/// Most bytes read from a child's stdout or stderr.
+pub const MAX_PIPE_BYTES: u64 = 64 * 1024 * 1024;
+/// Containers an input may be opened as. No playlists (hls), no concat lists, no network.
+pub const INPUT_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,image2,png_pipe,jpeg_pipe,webp_pipe,wav,mp3,aac,flac,ogg";
+/// Stderr lines kept for an error message (the error is cut to 300 chars later).
+const ERR_TAIL_LINES: usize = 3;
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ProbeOut {
-    pub path: String,
-    pub duration_secs: Option<f64>,
-    pub width: Option<u64>,
-    pub height: Option<u64>,
-    pub video_codec: Option<String>,
-    pub audio_codec: Option<String>,
-    pub size_bytes: Option<u64>,
-    /// Approx UTF-8 length of this JSON object (metric: context diet).
-    pub result_chars: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+pub struct Output {
+    pub stdout: Vec<u8>,
+    pub stderr: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct EditOut {
-    pub output: String,
-    pub duration_secs: Option<f64>,
-    pub size_bytes: Option<u64>,
-    pub result_chars: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+pub fn edit_timeout() -> Duration {
+    let secs = std::env::var("VIDEO_MCP_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| (1..=3600).contains(v))
+        .unwrap_or(DEFAULT_EDIT_TIMEOUT_SECS);
+    Duration::from_secs(secs)
 }
 
-async fn run(cmd: &str, args: &[&str]) -> Result<(String, String), String> {
-    let out = Command::new(cmd)
-        .args(args)
+/// Insert the input whitelists before every `-i` (ffmpeg) or at the front (ffprobe),
+/// unless the caller already set a `-format_whitelist` for that input.
+pub fn harden(cmd: &str, args: &[String]) -> Vec<String> {
+    let guard = |out: &mut Vec<String>| {
+        out.extend(
+            [
+                "-protocol_whitelist",
+                "file",
+                "-format_whitelist",
+                INPUT_FORMATS,
+            ]
+            .map(String::from),
+        )
+    };
+    let mut out = Vec::with_capacity(args.len() + 8);
+    if cmd == "ffprobe" {
+        guard(&mut out);
+        out.extend_from_slice(args);
+        return out;
+    }
+    out.push("-nostdin".into());
+    for (i, a) in args.iter().enumerate() {
+        let preset = i >= 2 && args[i - 2] == "-format_whitelist";
+        if a == "-i" && !preset {
+            guard(&mut out);
+        }
+        out.push(a.clone());
+    }
+    out
+}
+
+pub async fn run(cmd: &str, args: &[String], limit: Duration) -> Result<Output, String> {
+    let mut child = Command::new(cmd)
+        .args(harden(cmd, args))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
-        .await
-        .map_err(|e| format!("{cmd} failed to start: {e}"))?;
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    if !out.status.success() {
-        let err = stderr.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
-        return Err(format!("{cmd} exited nonzero: {err}"));
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| format!("{cmd} failed to start: {}", e.kind()))?;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let status = match tokio::time::timeout(limit, child.wait()).await {
+        Ok(r) => r.map_err(|e| format!("{cmd} failed: {}", e.kind()))?,
+        Err(_) => {
+            // Kill and wait until it is gone, so its output file is released before cleanup.
+            // (If this future is dropped instead, kill_on_drop still kills it.)
+            let _ = child.kill().await;
+            return Err(format!("{cmd} timed out after {}s", limit.as_secs()));
+        }
+    };
+    let (stdout, out_full) = stdout.await.unwrap_or_default();
+    let (stderr, _) = stderr.await.unwrap_or_default();
+    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+    if !status.success() {
+        let tail: Vec<&str> = stderr
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        let start = tail.len().saturating_sub(ERR_TAIL_LINES);
+        return Err(format!("{cmd} failed: {}", tail[start..].join(" | ")));
     }
-    Ok((stdout, stderr))
+    if out_full {
+        return Err(format!(
+            "{cmd} output larger than {} MiB",
+            MAX_PIPE_BYTES >> 20
+        ));
+    }
+    Ok(Output { stdout, stderr })
 }
 
-fn file_size(path: &Path) -> Option<u64> {
-    std::fs::metadata(path).ok().map(|m| m.len())
-}
-
-pub async fn probe(path: &Path, display: &str) -> Result<ProbeOut, String> {
-    let path_s = path.to_string_lossy();
-    let (stdout, _) = run(
-        "ffprobe",
-        &[
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_format",
-            "-show_streams",
-            path_s.as_ref(),
-        ],
-    )
-    .await?;
-    let v: Value = serde_json::from_str(&stdout).map_err(|e| format!("ffprobe json: {e}"))?;
-    let duration_secs = v
-        .pointer("/format/duration")
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse().ok());
-    let size_bytes = v
-        .pointer("/format/size")
-        .and_then(Value::as_str)
-        .and_then(|s| s.parse().ok())
-        .or_else(|| file_size(path));
-
-    let mut width = None;
-    let mut height = None;
-    let mut video_codec = None;
-    let mut audio_codec = None;
-    if let Some(streams) = v.get("streams").and_then(Value::as_array) {
-        for s in streams {
-            match s.get("codec_type").and_then(Value::as_str) {
-                Some("video") if video_codec.is_none() => {
-                    video_codec = s.get("codec_name").and_then(Value::as_str).map(str::to_owned);
-                    width = s.get("width").and_then(Value::as_u64);
-                    height = s.get("height").and_then(Value::as_u64);
-                }
-                Some("audio") if audio_codec.is_none() => {
-                    audio_codec = s.get("codec_name").and_then(Value::as_str).map(str::to_owned);
-                }
-                _ => {}
+/// Read a pipe on its own task (a full pipe never blocks the child), keeping at most
+/// [`MAX_PIPE_BYTES`] and discarding the rest. Returns (bytes, overflowed).
+fn drain<R>(pipe: Option<R>) -> tokio::task::JoinHandle<(Vec<u8>, bool)>
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let Some(mut p) = pipe else {
+            return (buf, false);
+        };
+        let _ = (&mut p).take(MAX_PIPE_BYTES).read_to_end(&mut buf).await;
+        let mut sink = [0u8; 8192];
+        let mut over = false;
+        while let Ok(n) = p.read(&mut sink).await {
+            if n == 0 {
+                break;
             }
+            over = true;
+        }
+        (buf, over)
+    })
+}
+
+/// An encode sitting in a hidden temp file next to its target, not yet published.
+/// Dropping it removes the temp file.
+pub struct Staged {
+    tmp: TempFile,
+    target: PathBuf,
+}
+
+impl Staged {
+    /// A staged file that already exists on disk (tests, and callers that wrote it themselves).
+    pub fn from_parts(tmp: PathBuf, target: PathBuf) -> Self {
+        Self {
+            tmp: TempFile(tmp),
+            target,
         }
     }
 
-    let mut out = ProbeOut {
-        path: display.to_owned(),
-        duration_secs,
-        width,
-        height,
-        video_codec,
-        audio_codec,
-        size_bytes,
-        result_chars: 0,
-        note: Some("compact probe only — not full ffprobe dump".into()),
-    };
-    out.result_chars = serde_json::to_string(&out).map(|s| s.len()).unwrap_or(0);
-    if out.result_chars > MAX_PROBE_CHARS {
-        out.note = Some(format!(
-            "probe trimmed conceptually under {MAX_PROBE_CHARS} chars (metric: context diet)"
-        ));
+    pub fn path(&self) -> &Path {
+        &self.tmp.0
     }
-    Ok(out)
+
+    /// Move into place. Without `overwrite` this never replaces a file, even one that
+    /// appeared while the encode ran (hard link fails if the target exists).
+    pub fn publish(mut self, overwrite: bool) -> Result<(), String> {
+        let tmp = std::mem::take(&mut self.tmp.0);
+        let placed = if overwrite {
+            std::fs::rename(&tmp, &self.target)
+        } else {
+            std::fs::hard_link(&tmp, &self.target).and_then(|()| std::fs::remove_file(&tmp))
+        };
+        match placed {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                self.tmp.0 = tmp;
+                Err(match e.kind() {
+                    std::io::ErrorKind::AlreadyExists => {
+                        "output appeared while encoding; pass overwrite: true to replace it".into()
+                    }
+                    k => format!("could not place output: {k}"),
+                })
+            }
+        }
+    }
 }
 
-pub async fn cut(
-    input: &Path,
-    output: &Path,
-    start_secs: f64,
-    duration_secs: f64,
-    display_out: &str,
-) -> Result<EditOut, String> {
-    if !(0.0..86_400.0).contains(&start_secs) {
-        return Err("start_secs out of range".into());
-    }
-    if duration_secs <= 0.0 || duration_secs > MAX_CLIP_SECS {
-        return Err(format!("duration_secs must be in (0, {MAX_CLIP_SECS}]"));
-    }
-    let inn = input.to_string_lossy();
-    let outp = output.to_string_lossy();
-    let start = format!("{start_secs}");
-    let dur = format!("{duration_secs}");
-    run(
-        "ffmpeg",
-        &[
-            "-y",
-            "-ss",
-            &start,
-            "-i",
-            inn.as_ref(),
-            "-t",
-            &dur,
-            "-c",
-            "copy",
-            outp.as_ref(),
-        ],
-    )
-    .await?;
-    finish_edit(output, display_out, "cut stream-copy when possible").await
+/// Encode to a temp sibling of `target`; publish later with [`Staged::publish`].
+pub async fn encode_staged(
+    target: &Path,
+    mut args: Vec<String>,
+    limit: Duration,
+) -> Result<Staged, String> {
+    let tmp = TempFile(temp_sibling(target, None));
+    args.push("-y".into());
+    args.push(tmp.0.to_string_lossy().into_owned());
+    run("ffmpeg", &args, limit).await?;
+    Ok(Staged {
+        tmp,
+        target: target.to_path_buf(),
+    })
 }
 
-pub async fn concat(
-    inputs: &[PathBuf],
-    output: &Path,
-    display_out: &str,
-) -> Result<EditOut, String> {
-    if inputs.is_empty() || inputs.len() > MAX_CONCAT {
-        return Err(format!("concat needs 1..={MAX_CONCAT} inputs"));
-    }
-    let list_path = output.with_extension("concat.txt");
-    let mut body = String::new();
-    for p in inputs {
-        let s = p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''");
-        body.push_str(&format!("file '{s}'\n"));
-    }
-    std::fs::write(&list_path, body).map_err(|e| format!("write concat list: {e}"))?;
-    let list_s = list_path.to_string_lossy();
-    let outp = output.to_string_lossy();
-    let result = run(
-        "ffmpeg",
-        &[
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            list_s.as_ref(),
-            "-c",
-            "copy",
-            outp.as_ref(),
-        ],
-    )
-    .await;
-    let _ = std::fs::remove_file(&list_path);
-    result?;
-    finish_edit(output, display_out, "concat demuxer stream-copy").await
+pub async fn encode_to(
+    target: &Path,
+    args: Vec<String>,
+    limit: Duration,
+    overwrite: bool,
+) -> Result<(), String> {
+    encode_staged(target, args, limit).await?.publish(overwrite)
 }
 
-pub async fn title_card(
-    output: &Path,
-    line1: &str,
-    line2: &str,
-    duration_secs: f64,
-    display_out: &str,
-) -> Result<EditOut, String> {
-    if duration_secs <= 0.0 || duration_secs > MAX_CLIP_SECS {
-        return Err(format!("duration_secs must be in (0, {MAX_CLIP_SECS}]"));
-    }
-    let l1 = sanitize_drawtext(line1, 80)?;
-    let l2 = sanitize_drawtext(line2, 120)?;
-    let outp = output.to_string_lossy();
-    let dur = format!("{duration_secs}");
-    let font = windows_font_opt();
-    let font_opt = font
-        .as_ref()
-        .map(|p| {
-            let p = p.replace('\\', "/").replacen(':', "\\:", 1);
-            format!(":fontfile='{p}'")
-        })
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Hidden, unique sibling name: `.{stem}.part-{pid}-{n}{ext}` (or `ext_override`).
+pub fn temp_sibling(target: &Path, ext_override: Option<&str>) -> PathBuf {
+    let stem = target
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let vf = format!(
-        "drawtext=text='{l1}'{font_opt}:fontsize=48:fontcolor=white:x=(w-text_w)/2:y=(h-text_h)/2-40,\
-drawtext=text='{l2}'{font_opt}:fontsize=28:fontcolor=0xaaaaaa:x=(w-text_w)/2:y=(h-text_h)/2+20"
-    );
-    let color = format!("color=c=0x0b1220:s=1280x720:d={dur}");
-    run(
-        "ffmpeg",
-        &[
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            &color,
-            "-vf",
-            &vf,
-            "-t",
-            &dur,
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            outp.as_ref(),
-        ],
-    )
-    .await?;
-    finish_edit(
-        output,
-        display_out,
-        "title_card: problem line + metric line on 1280x720",
-    )
-    .await
-}
-
-fn windows_font_opt() -> Option<String> {
-    let candidates = [
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\calibri.ttf",
-    ];
-    candidates
-        .into_iter()
-        .find(|p| Path::new(p).is_file())
-        .map(str::to_owned)
-}
-
-fn sanitize_drawtext(s: &str, max: usize) -> Result<String, String> {
-    let t = s.trim();
-    if t.is_empty() {
-        return Err("text must not be empty".into());
-    }
-    if t.chars().count() > max {
-        return Err(format!("text longer than {max} characters"));
-    }
-    if t.chars().any(|c| c == '\'' || c == ':' || c == '\\' || c.is_control()) {
-        return Err("text must not contain quotes, colons, backslashes, or controls".into());
-    }
-    Ok(t.to_owned())
-}
-
-async fn finish_edit(output: &Path, display_out: &str, note: &str) -> Result<EditOut, String> {
-    let probed = probe(output, display_out).await?;
-    let mut out = EditOut {
-        output: display_out.to_owned(),
-        duration_secs: probed.duration_secs,
-        size_bytes: probed.size_bytes.or_else(|| file_size(output)),
-        result_chars: 0,
-        note: Some(note.to_owned()),
+    let ext = match ext_override {
+        Some(e) => format!(".{e}"),
+        None => target
+            .extension()
+            .map(|s| format!(".{}", s.to_string_lossy()))
+            .unwrap_or_default(),
     };
-    out.result_chars = serde_json::to_string(&out).map(|s| s.len()).unwrap_or(0);
-    Ok(out)
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    target.with_file_name(format!(".{stem}.part-{}-{n}{ext}", std::process::id()))
 }
 
-use std::path::PathBuf;
+/// A temp file removed on drop. On Windows a just-killed ffmpeg may hold the handle for a
+/// moment, so a failed delete is retried in the background for up to 5 s.
+pub struct TempFile(pub PathBuf);
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        if self.0.as_os_str().is_empty()
+            || std::fs::remove_file(&self.0).is_ok()
+            || !self.0.exists()
+        {
+            return;
+        }
+        let p = std::mem::take(&mut self.0);
+        std::thread::spawn(move || {
+            for _ in 0..50 {
+                std::thread::sleep(Duration::from_millis(100));
+                if std::fs::remove_file(&p).is_ok() || !p.exists() {
+                    return;
+                }
+            }
+        });
+    }
+}
+
+/// Seconds as ffmpeg wants them: fixed 3 decimals, no exponent.
+pub fn secs(v: f64) -> String {
+    format!("{v:.3}")
+}
+
+pub fn s(v: impl Into<String>) -> String {
+    v.into()
+}

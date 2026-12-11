@@ -1,20 +1,27 @@
-//! MCP server: probe / cut / concat / title_card under VIDEO_MCP_ROOT.
+//! MCP server. Seven one-job tools; reads under VIDEO_MCP_ROOT, writes only under VIDEO_MCP_ROOT/out/.
+//!
+//! Answers are compact JSON text (no output schemas, to keep `tools/list` small).
+//! Errors are at most 300 characters and never contain an absolute path.
 
 use rmcp::{
-    Json, ServerHandler,
+    ServerHandler,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{Implementation, ServerCapabilities, ServerConfig},
     schemars::{self, JsonSchema},
     tool, tool_handler, tool_router,
 };
 use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 
-use crate::ffmpeg::{self, EditOut, ProbeOut};
-use crate::paths::Root;
+use crate::audio::{self, LoudnessOut, MasterArgs, MasterParams};
+use crate::edit::{self, CutMode};
+use crate::paths::{PNG_EXTS, Root, VIDEO_EXTS};
+use crate::probe::{self, ProbeOut, echo_path};
+use crate::qc::{self, SpecArgs};
+use crate::sheet::{self, SheetArgs};
 
-pub const INSTRUCTIONS: &str = "Local ffmpeg video tools for agents. All paths must stay under \
-VIDEO_MCP_ROOT. No network. Prefer these over dumping ffmpeg help or Make blueprints into context. \
-Each result includes result_chars so you can measure context diet.";
+pub const INSTRUCTIONS: &str = "Local ffmpeg video tools. Inputs: paths under VIDEO_MCP_ROOT. \
+Outputs: paths relative to out/, never overwritten unless overwrite=true. No network. Small JSON answers.";
 
 #[derive(Clone)]
 pub struct VideoServer {
@@ -23,8 +30,7 @@ pub struct VideoServer {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub struct ProbeArgs {
-    /// Path under VIDEO_MCP_ROOT (relative or absolute).
+pub struct PathArgs {
     pub path: String,
 }
 
@@ -32,177 +38,250 @@ pub struct ProbeArgs {
 pub struct CutArgs {
     pub input: String,
     pub output: String,
-    /// Start time in seconds.
     pub start_secs: f64,
-    /// Clip length in seconds (max 120).
+    /// Max 120.
     pub duration_secs: f64,
+    /// Default copy (keyframe start); exact re-encodes.
+    #[serde(default)]
+    pub mode: CutMode,
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ConcatArgs {
-    /// 1..=12 inputs under VIDEO_MCP_ROOT.
+    /// 1-12 files.
     pub inputs: Vec<String>,
     pub output: String,
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-pub struct TitleCardArgs {
-    pub output: String,
-    /// Main line (problem). Max 80 chars; no quotes/colons.
-    pub line1: String,
-    /// Supporting metric line. Max 120 chars.
-    pub line2: String,
-    /// Duration seconds (max 120).
-    pub duration_secs: f64,
-}
+type Answer = Result<String, String>;
 
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct ProbeOutput {
-    pub path: String,
-    pub duration_secs: Option<f64>,
-    pub width: Option<u64>,
-    pub height: Option<u64>,
-    pub video_codec: Option<String>,
-    pub audio_codec: Option<String>,
-    pub size_bytes: Option<u64>,
-    pub result_chars: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-#[derive(Debug, Serialize, JsonSchema)]
-pub struct EditOutput {
-    pub output: String,
-    pub duration_secs: Option<f64>,
-    pub size_bytes: Option<u64>,
-    pub result_chars: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
-}
-
-fn from_probe(p: ProbeOut) -> ProbeOutput {
-    ProbeOutput {
-        path: p.path,
-        duration_secs: p.duration_secs,
-        width: p.width,
-        height: p.height,
-        video_codec: p.video_codec,
-        audio_codec: p.audio_codec,
-        size_bytes: p.size_bytes,
-        result_chars: p.result_chars,
-        note: p.note,
-    }
-}
-
-fn from_edit(e: EditOut) -> EditOutput {
-    EditOutput {
-        output: e.output,
-        duration_secs: e.duration_secs,
-        size_bytes: e.size_bytes,
-        result_chars: e.result_chars,
-        note: e.note,
-    }
+fn json<T: Serialize>(v: &T) -> Answer {
+    serde_json::to_string(v).map_err(|_| "could not encode answer".into())
 }
 
 #[tool_router]
 impl VideoServer {
     pub fn try_new() -> Result<Self, String> {
-        Ok(Self {
+        Ok(Self::with_root(Root::from_env()?))
+    }
+
+    pub fn with_root(root: Root) -> Self {
+        Self {
             tool_router: Self::tool_router(),
-            root: Root::from_env()?,
-        })
-    }
-
-    #[tool(
-        description = "Probe a local media file under VIDEO_MCP_ROOT. Returns compact duration/size/codecs only (context diet). No network.",
-        annotations(title = "Probe media", read_only_hint = true, open_world_hint = false)
-    )]
-    async fn probe(&self, Parameters(args): Parameters<ProbeArgs>) -> Result<Json<ProbeOutput>, String> {
-        let path = self.root.resolve(&args.path)?;
-        let display = self.root.rel_display(&path);
-        let out = ffmpeg::probe(&path, &display).await?;
-        tracing::info!(
-            tool = "probe",
-            allow = true,
-            result_chars = out.result_chars,
-            "probe"
-        );
-        Ok(Json(from_probe(out)))
-    }
-
-    #[tool(
-        description = "Cut a clip with ffmpeg stream-copy when possible. Paths under VIDEO_MCP_ROOT. duration_secs max 120.",
-        annotations(title = "Cut clip", read_only_hint = false, open_world_hint = false)
-    )]
-    async fn cut(&self, Parameters(args): Parameters<CutArgs>) -> Result<Json<EditOutput>, String> {
-        let input = self.root.resolve(&args.input)?;
-        let output = self.root.resolve(&args.output)?;
-        let display = self.root.rel_display(&output);
-        let out = ffmpeg::cut(&input, &output, args.start_secs, args.duration_secs, &display).await?;
-        tracing::info!(
-            tool = "cut",
-            allow = true,
-            result_chars = out.result_chars,
-            "cut"
-        );
-        Ok(Json(from_edit(out)))
-    }
-
-    #[tool(
-        description = "Concat 1..=12 clips under VIDEO_MCP_ROOT via ffmpeg concat demuxer (stream-copy).",
-        annotations(title = "Concat clips", read_only_hint = false, open_world_hint = false)
-    )]
-    async fn concat(
-        &self,
-        Parameters(args): Parameters<ConcatArgs>,
-    ) -> Result<Json<EditOutput>, String> {
-        let mut inputs = Vec::new();
-        for p in &args.inputs {
-            inputs.push(self.root.resolve(p)?);
+            root,
         }
-        let output = self.root.resolve(&args.output)?;
-        let display = self.root.rel_display(&output);
-        let out = ffmpeg::concat(&inputs, &output, &display).await?;
-        tracing::info!(
-            tool = "concat",
-            allow = true,
-            result_chars = out.result_chars,
-            inputs = inputs.len(),
-            "concat"
-        );
-        Ok(Json(from_edit(out)))
+    }
+
+    fn done(&self, tool: &str, r: Answer) -> Answer {
+        match r {
+            Ok(a) => {
+                tracing::info!(tool, bytes = a.len(), "ok");
+                Ok(a)
+            }
+            Err(e) => {
+                let e = self.root.clean_error(&e);
+                tracing::info!(tool, error = %e, "refused");
+                Err(e)
+            }
+        }
+    }
+
+    fn read(&self, p: &str) -> Result<(PathBuf, String), String> {
+        let path = self.root.resolve_read(p)?;
+        let shown = self.root.rel_display(&path);
+        Ok((path, shown))
+    }
+
+    fn write(&self, p: &str, overwrite: bool, exts: &[&str]) -> Result<(PathBuf, String), String> {
+        let path = self.root.resolve_write(p, overwrite, exts)?;
+        let shown = self.root.rel_display(&path);
+        Ok((path, shown))
     }
 
     #[tool(
-        description = "Render a 1280x720 title card stating the problem (line1) and a metric (line2). Paths under VIDEO_MCP_ROOT.",
-        annotations(title = "Title card", read_only_hint = false, open_world_hint = false)
+        description = "Duration, size, fps, codecs.",
+        annotations(read_only_hint = true)
     )]
-    async fn title_card(
-        &self,
-        Parameters(args): Parameters<TitleCardArgs>,
-    ) -> Result<Json<EditOutput>, String> {
-        let output = self.root.resolve(&args.output)?;
-        let display = self.root.rel_display(&output);
-        let out = ffmpeg::title_card(
-            &output,
-            &args.line1,
-            &args.line2,
-            args.duration_secs,
-            &display,
-        )
-        .await?;
-        tracing::info!(
-            tool = "title_card",
-            allow = true,
-            result_chars = out.result_chars,
-            "title_card"
-        );
-        Ok(Json(from_edit(out)))
+    async fn probe(&self, Parameters(a): Parameters<PathArgs>) -> Answer {
+        let r = async {
+            let (path, shown) = self.read(&a.path)?;
+            json(&ProbeOut::from_info(&shown, &probe::probe(&path).await?))
+        };
+        self.done("probe", r.await)
+    }
+
+    #[tool(description = "Cut a clip.")]
+    async fn cut(&self, Parameters(a): Parameters<CutArgs>) -> Answer {
+        let r = async {
+            edit::check_cut(a.start_secs, a.duration_secs)?;
+            let (input, _) = self.read(&a.input)?;
+            let (output, shown) = self.write(&a.output, a.overwrite, VIDEO_EXTS)?;
+            json(
+                &edit::cut(
+                    &input,
+                    &output,
+                    a.start_secs,
+                    a.duration_secs,
+                    a.mode,
+                    a.overwrite,
+                    &shown,
+                )
+                .await?,
+            )
+        };
+        self.done("cut", r.await)
+    }
+
+    #[tool(description = "Join clips without re-encoding; refuses mismatched size, fps or codecs.")]
+    async fn concat(&self, Parameters(a): Parameters<ConcatArgs>) -> Answer {
+        let r = async {
+            if a.inputs.len() < 2 || a.inputs.len() > edit::MAX_CONCAT {
+                return Err(format!("concat needs 2..={} inputs", edit::MAX_CONCAT));
+            }
+            let inputs = a
+                .inputs
+                .iter()
+                .map(|p| self.root.resolve_read(p))
+                .collect::<Result<Vec<_>, _>>()?;
+            edit::check_concat(&inputs).await?;
+            let (output, shown) = self.write(&a.output, a.overwrite, VIDEO_EXTS)?;
+            json(&edit::concat(&inputs, &output, a.overwrite, &shown).await?)
+        };
+        self.done("concat", r.await)
+    }
+
+    #[tool(
+        description = "QC a clip or still: aspect, size, codecs, duration, fps, audio, 9:16 safe zone, generator metadata. Lists only failing checks.",
+        annotations(read_only_hint = true)
+    )]
+    async fn spec_check(&self, Parameters(a): Parameters<SpecArgs>) -> Answer {
+        let r = async {
+            let (path, shown) = self.read(&a.path)?;
+            let reference_duration = match &a.reference {
+                Some(rp) => {
+                    let (rpath, _) = self.read(rp)?;
+                    Some(
+                        probe::probe(&rpath)
+                            .await?
+                            .duration
+                            .ok_or("reference has no duration")?,
+                    )
+                }
+                None => None,
+            };
+            let opts = qc::Options {
+                profile: a.profile,
+                aspect: qc::parse_aspect(a.aspect.as_deref())?,
+                min_secs: a.min_secs,
+                max_secs: a.max_secs,
+                fps: a.fps,
+                require_audio: a.require_audio.unwrap_or(true),
+                safe_zone: a.safe_zone.unwrap_or(true),
+                reference_duration,
+            };
+            let (info, checks) = qc::run_checks(&path, &opts).await;
+            json(&qc::summarize(&shown, info.as_ref(), checks))
+        };
+        self.done("spec_check", r.await)
+    }
+
+    #[tool(
+        description = "EBU R128: integrated LUFS, true peak, range.",
+        annotations(read_only_hint = true)
+    )]
+    async fn loudness(&self, Parameters(a): Parameters<PathArgs>) -> Answer {
+        let r = async {
+            let (path, shown) = self.read(&a.path)?;
+            let l = audio::measure(&path).await?;
+            json(&LoudnessOut {
+                path: echo_path(&shown),
+                loudness: round_l(l),
+            })
+        };
+        self.done("loudness", r.await)
+    }
+
+    #[tool(
+        description = "Final master: loudnorm, video copied, AAC 48k, metadata stripped. Measures the result."
+    )]
+    async fn master_export(&self, Parameters(a): Parameters<MasterArgs>) -> Answer {
+        let r = async {
+            let p = MasterParams {
+                target_lufs: a.target_lufs,
+                true_peak: a.true_peak.unwrap_or(-1.5),
+                lra: a.lra.unwrap_or(11.0),
+                ai_label: a.ai_label.as_deref(),
+            };
+            audio::validate(&p)?;
+            let (input, _) = self.read(&a.input)?;
+            let (output, shown) = self.write(&a.output, a.overwrite, VIDEO_EXTS)?;
+            json(&audio::master_export(&input, &output, &p, a.overwrite, &shown).await?)
+        };
+        self.done("master_export", r.await)
+    }
+
+    #[tool(description = "PNG grid of evenly spaced frames, last frame included.")]
+    async fn contact_sheet(&self, Parameters(a): Parameters<SheetArgs>) -> Answer {
+        let r = async {
+            sheet::check_args(&a)?;
+            let (input, _) = self.read(&a.input)?;
+            let (output, shown) = self.write(&a.output, a.overwrite, PNG_EXTS)?;
+            json(&sheet::contact_sheet(&input, &output, &a, &shown).await?)
+        };
+        self.done("contact_sheet", r.await)
+    }
+}
+
+fn round_l(l: audio::Loudness) -> audio::Loudness {
+    audio::Loudness {
+        i_lufs: probe::round1(l.i_lufs),
+        tp_dbtp: probe::round1(l.tp_dbtp),
+        lra_lu: probe::round1(l.lra_lu),
+    }
+}
+
+/// For tests and benches: the root this server jails to.
+impl VideoServer {
+    pub fn root(&self) -> &Path {
+        self.root.root()
+    }
+}
+
+impl VideoServer {
+    /// Tool list with compacted input schemas (see [`crate::schema`]).
+    pub fn compact_tools(&self) -> Vec<rmcp::model::Tool> {
+        self.tool_router
+            .list_all()
+            .into_iter()
+            .map(|mut t| {
+                t.input_schema = std::sync::Arc::new(crate::schema::compact(&t.input_schema));
+                t
+            })
+            .collect()
     }
 }
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for VideoServer {
+    async fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: rmcp::service::RequestContext<rmcp::RoleServer>,
+    ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
+        Ok(rmcp::model::ListToolsResult {
+            result_type: Some(rmcp::model::ResultType::COMPLETE),
+            tools: self.compact_tools(),
+            meta: None,
+            next_cursor: None,
+            ttl_ms: None,
+            cache_scope: None,
+        })
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new(
