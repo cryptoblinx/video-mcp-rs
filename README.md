@@ -163,7 +163,7 @@ Full tables are in [docs/measurements-v0.2.0.md](docs/measurements-v0.2.0.md). E
 
 Not measured yet: tokens spent on a whole task with and without the server, and agent retries.
 
-The v0.1 demo videos (including the STE100 "with and without the tool" reel) and the original problem write-up are in a separate repo, `video-mcp-rs-examples`, so this one stays small.
+The v0.1 demo videos (including the STE100 "with and without the tool" reel) and the original problem write-up are in a separate repo, [video-mcp-rs-examples](https://github.com/cryptoblinx/video-mcp-rs-examples), so this one stays small.
 
 ## Configure
 
