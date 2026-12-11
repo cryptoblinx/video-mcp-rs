@@ -421,3 +421,19 @@ fn itxt_prompt_is_found() {
     let chunks = qc::png_text_chunks(&png);
     assert_eq!(chunks[0].1, b"{\"workflow\": 1}");
 }
+
+#[test]
+fn parallel_first_writes_both_succeed() {
+    let (_dir, root) = root();
+    let handles: Vec<_> = (0..8)
+        .map(|i| {
+            let r = root.clone();
+            std::thread::spawn(move || {
+                r.resolve_write(&format!("same/sub/{i}.mp4"), false, VIDEO_EXTS)
+            })
+        })
+        .collect();
+    for h in handles {
+        assert!(h.join().unwrap().is_ok());
+    }
+}

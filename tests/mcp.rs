@@ -259,8 +259,17 @@ fn slow_ffmpeg_is_killed_at_the_time_limit() {
     let (err, text) = c.call("cut", json!({"input": "long.mp4", "output": "slow.mp4", "start_secs": 0, "duration_secs": 60, "mode": "exact"}));
     assert!(err && text.contains("timed out"), "{text}");
     assert!(t.elapsed().as_secs() < 10);
+    // On Windows a killed ffmpeg can hold the temp file a moment longer (antivirus, slow
+    // runners); the server retries the delete for up to 5 s.
     let out = dir.path().join("out");
-    let left: Vec<_> = std::fs::read_dir(&out).unwrap().flatten().collect();
+    let mut left: Vec<_> = Vec::new();
+    for _ in 0..60 {
+        left = std::fs::read_dir(&out).unwrap().flatten().collect();
+        if left.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
     assert!(
         left.is_empty(),
         "left behind: {:?}",

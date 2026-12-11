@@ -135,10 +135,7 @@ impl Root {
         let mut dir = out.clone();
         for d in dirs {
             let next = dir.join(d);
-            if !next.exists() {
-                std::fs::create_dir(&next)
-                    .map_err(|e| format!("create folder failed: {}", e.kind()))?;
-            }
+            create_dir_once(&next, "create folder failed")?;
             let canon = next
                 .canonicalize()
                 .map_err(|_| "folder resolve failed".to_owned())?;
@@ -168,9 +165,7 @@ impl Root {
     /// `root/out`, created on first use. Refuses an `out` that is a link pointing elsewhere.
     pub fn out_dir(&self) -> Result<PathBuf, String> {
         let out = self.root.join(OUT_DIR);
-        if !out.exists() {
-            std::fs::create_dir(&out).map_err(|e| format!("create out/ failed: {}", e.kind()))?;
-        }
+        create_dir_once(&out, "create out/ failed")?;
         let canon = out
             .canonicalize()
             .map_err(|_| "out/ resolve failed".to_owned())?;
@@ -208,6 +203,15 @@ fn lexically_inside(norm_user: &str, root: &Path) -> bool {
         (norm_user.to_owned(), root.to_owned())
     };
     u == r || u.starts_with(&format!("{r}/"))
+}
+
+/// Create one folder; another call creating it at the same moment is fine.
+fn create_dir_once(dir: &Path, what: &str) -> Result<(), String> {
+    match std::fs::create_dir(dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(format!("{what}: {}", e.kind())),
+    }
 }
 
 fn check_text(user: &str) -> Result<&str, String> {
